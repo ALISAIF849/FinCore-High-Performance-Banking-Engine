@@ -1,0 +1,37 @@
+# Ignore build outputs and distribution
+.dist/
+dist/
+build/
+bin/
+CMakeFiles/
+CMakeCache.txt
+Makefile
+*.o
+*.obj
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Logs and runtime files
+logs/
+*.log
+output.txt
+error.log
+
+# Database files
+database/*.dat
+
+# IDE and editor
+.vscode/
+*.code-workspace
+*.suo
+*.user
+*.swp
+
+# OS files
+Thumbs.db
+.DS_Store
+
+# Other
+*.bak
