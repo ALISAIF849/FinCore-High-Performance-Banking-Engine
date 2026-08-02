@@ -96,6 +96,7 @@ banking-system/
 │   ├── transaction.h    # Transaction processing interface
 │   ├── frauddetection.h # Fraud detection engine
 │   ├── server.h         # API server interface
+│   ├── httpserver.h     # HTTP API server interface (WinSock)
 │   ├── logger.h         # Logging system
 │   └── utils.h          # Utility functions
 │
@@ -104,7 +105,14 @@ banking-system/
 │   ├── account.cpp      # Account operations implementation
 │   ├── transaction.cpp  # Transaction operations implementation
 │   ├── frauddetection.cpp # Fraud engine implementation
-│   └── server.cpp       # API server implementation
+│   ├── server.cpp       # API server implementation
+│   ├── httpserver.cpp   # Raw HTTP server + JSON routing + static file serving
+│   └── server_main.cpp  # Entry point for the fincore_server executable
+│
+├── web/                 # Glassmorphism frontend (served by fincore_server)
+│   ├── index.html       # App shell (auth, dashboard, history, fraud, admin)
+│   ├── styles.css       # Glassmorphism styling
+│   └── app.js            # Fetch-based client for the JSON API
 │
 ├── database/            # Data persistence
 │   ├── schema.sql       # Database schema
@@ -169,6 +177,37 @@ g++ -std=c++17 -O2 -pthread \
 # Linux/Mac
 ./fincore
 ```
+
+## 🌐 Web Frontend (Glassmorphism UI)
+
+FINCORE ships with a glassmorphism web dashboard (`web/`) backed by a real HTTP
+API server (`src/server_main.cpp` + `src/httpserver.cpp`) that wraps the same
+`BankingServer` engine used by the CLI. No external web framework or Node.js
+required — it's a raw WinSock HTTP server on the backend and vanilla HTML/CSS/JS
+on the frontend.
+
+#### Build & run (Windows)
+```bash
+g++ -std=c++17 -O2 -I./include ^
+    src/server_main.cpp src/httpserver.cpp src/account.cpp ^
+    src/transaction.cpp src/frauddetection.cpp src/server.cpp ^
+    -o fincore_server.exe -lws2_32 -lwinmm
+
+.\fincore_server.exe          REM defaults to port 8080
+.\fincore_server.exe 3000     REM or pass a custom port
+```
+
+Or via Make: `make server` (builds `.dist/fincore_server` and runs it).
+Or via CMake: the `fincore_server` target is built alongside `fincore` on Windows.
+
+Then open **http://localhost:8080** in a browser. The server serves the
+frontend and the JSON API from the same origin, so create an account, log in,
+and deposit/withdraw/transfer/view history/fraud alerts all the way through to
+the C++ backend — no mock data.
+
+Admin stats (`/api/admin/*`) are gated behind the token `ADMIN_TOKEN` (see
+`BankingServer::getAllAccounts` in `src/server.cpp`) — enter it on the Admin
+tab to unlock system-wide statistics.
 
 ## 🎯 Usage Examples
 

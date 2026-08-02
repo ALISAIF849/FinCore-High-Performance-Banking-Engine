@@ -23,23 +23,34 @@ public:
         return ss.str();
     }
 
+    // Seeds a Mersenne Twister engine using both std::random_device and the
+    // high-resolution clock. random_device alone isn't enough here: on some
+    // MinGW builds it's a fixed, non-random value, which makes a
+    // process-local `static std::mt19937 gen(rd())` produce the exact same
+    // first draw every time the process restarts (a real collision this
+    // project hit — two accounts ended up with the identical generated ID).
+    // Mixing in the clock means each process start gets a different seed
+    // even when random_device doesn't.
+    static std::mt19937& sharedRandomEngine() {
+        static std::mt19937 gen(
+            static_cast<unsigned long>(std::chrono::high_resolution_clock::now().time_since_epoch().count())
+            ^ std::random_device{}());
+        return gen;
+    }
+
     // Generate unique transaction ID
     static std::string generateTransactionID() {
-        static std::random_device rd;
-        static std::mt19937 gen(rd());
         static std::uniform_int_distribution<> dis(100000, 999999);
-        
+
         std::stringstream ss;
-        ss << "TXN" << dis(gen) << "_" << getCurrentTimestamp();
+        ss << "TXN" << dis(sharedRandomEngine()) << "_" << getCurrentTimestamp();
         return ss.str();
     }
 
     // Generate unique account ID
     static std::string generateAccountID() {
-        static std::random_device rd;
-        static std::mt19937 gen(rd());
         static std::uniform_int_distribution<> dis(10000000, 99999999);
-        return "ACC" + std::to_string(dis(gen));
+        return "ACC" + std::to_string(dis(sharedRandomEngine()));
     }
 
     // Simple password hashing (for demo - use bcrypt in production)

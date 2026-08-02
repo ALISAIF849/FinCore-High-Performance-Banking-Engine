@@ -5,7 +5,7 @@ build/
 bin/
 CMakeFiles/
 CMakeCache.txt
-Makefile
+build/Makefile
 *.o
 *.obj
 *.exe

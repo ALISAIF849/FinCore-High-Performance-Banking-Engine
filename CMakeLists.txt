@@ -28,6 +28,22 @@ else()
     target_link_libraries(fincore pthread)
 endif()
 
+# HTTP API server (serves the web/ glassmorphism frontend + JSON endpoints)
+# Uses WinSock directly, so it only builds on Windows.
+if(WIN32)
+    set(SERVER_SOURCES
+        src/server_main.cpp
+        src/httpserver.cpp
+        src/account.cpp
+        src/transaction.cpp
+        src/frauddetection.cpp
+        src/server.cpp
+    )
+
+    add_executable(fincore_server ${SERVER_SOURCES})
+    target_link_libraries(fincore_server ws2_32 winmm)
+endif()
+
 # Create build directories if they don't exist
 file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/database)
 file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/logs)

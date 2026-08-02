@@ -36,7 +36,8 @@ struct Transaction {
     std::string description;
     std::string remarks;  // For fraud flags, etc
     
-    Transaction() : type(TransactionType::DEPOSIT), status(TransactionStatus::PENDING), amount(0) {}
+    Transaction() : type(TransactionType::DEPOSIT), status(TransactionStatus::PENDING),
+                   amount(0), balanceBefore(0), balanceAfter(0) {}
 };
 
 class TransactionManager {
@@ -48,14 +49,17 @@ public:
     TransactionManager(const std::string& filename = "database/transactions.dat");
     
     // Transaction operations
-    bool deposit(const std::string& accountID, double amount, 
-                const std::string& description = "Deposit");
-    
+    bool deposit(const std::string& accountID, double amount,
+                const std::string& description = "Deposit",
+                double balanceBefore = 0, double balanceAfter = 0);
+
     bool withdraw(const std::string& accountID, double amount,
-                 const std::string& description = "Withdrawal");
-    
+                 const std::string& description = "Withdrawal",
+                 double balanceBefore = 0, double balanceAfter = 0);
+
     bool transfer(const std::string& fromAccount, const std::string& toAccount,
-                 double amount, const std::string& description = "Transfer");
+                 double amount, const std::string& description = "Transfer",
+                 double fromBalanceBefore = 0, double fromBalanceAfter = 0);
     
     // Query operations
     std::vector<Transaction> getAccountTransactions(const std::string& accountID);

@@ -4,6 +4,26 @@
 #include <sstream>
 #include <iomanip>
 
+namespace {
+
+std::string jsonEscape(const std::string& value) {
+    std::string out;
+    out.reserve(value.size());
+    for (char ch : value) {
+        switch (ch) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default: out += ch;
+        }
+    }
+    return out;
+}
+
+} // namespace
+
 namespace Banking {
 
 BankingServer::BankingServer() {
@@ -89,13 +109,13 @@ std::string BankingServer::getAccountInfo(const std::string& token) {
     if (acc) {
         std::stringstream ss;
         ss << std::fixed << std::setprecision(2);
-        ss << "{\"status\": \"success\", \"accountID\": \"" << acc->accountID 
-           << "\", \"userName\": \"" << acc->userName 
-           << "\", \"email\": \"" << acc->email 
-           << "\", \"phone\": \"" << acc->phoneNumber 
-           << "\", \"balance\": " << acc->balance 
-           << ", \"accountType\": \"" << acc->accountType 
-           << "\", \"isActive\": " << (acc->isActive ? "true" : "false") 
+        ss << "{\"status\": \"success\", \"accountID\": \"" << acc->accountID
+           << "\", \"userName\": \"" << jsonEscape(acc->userName)
+           << "\", \"email\": \"" << jsonEscape(acc->email)
+           << "\", \"phone\": \"" << jsonEscape(acc->phoneNumber)
+           << "\", \"balance\": " << acc->balance
+           << ", \"accountType\": \"" << jsonEscape(acc->accountType)
+           << "\", \"isActive\": " << (acc->isActive ? "true" : "false")
            << ", \"createdAt\": \"" << acc->createdAt << "\"}";
         return ss.str();
     }
@@ -121,8 +141,8 @@ std::string BankingServer::deposit(const std::string& token, double amount,
     }
     
     double balanceBefore = acc->balance;
-    
-    if (transactionManager.deposit(accountID, amount, description)) {
+
+    if (transactionManager.deposit(accountID, amount, description, balanceBefore, balanceBefore + amount)) {
         accountManager.updateBalance(accountID, amount);
         
         // Check for fraud
@@ -164,8 +184,8 @@ std::string BankingServer::withdraw(const std::string& token, double amount,
     }
     
     double balanceBefore = acc->balance;
-    
-    if (transactionManager.withdraw(accountID, amount, description)) {
+
+    if (transactionManager.withdraw(accountID, amount, description, balanceBefore, balanceBefore - amount)) {
         accountManager.updateBalance(accountID, -amount);
         
         // Check for fraud
@@ -209,7 +229,8 @@ std::string BankingServer::transfer(const std::string& token, const std::string&
     double fromBalanceBefore = fromAcc->balance;
     double toBalanceBefore = toAcc->balance;
     
-    if (transactionManager.transfer(fromAccountID, toAccountID, amount, description)) {
+    if (transactionManager.transfer(fromAccountID, toAccountID, amount, description,
+                                   fromBalanceBefore, fromBalanceBefore - amount)) {
         accountManager.updateBalance(fromAccountID, -amount);
         accountManager.updateBalance(toAccountID, amount);
         
@@ -251,12 +272,19 @@ std::string BankingServer::getTransactionHistory(const std::string& token) {
             case TransactionType::TRANSFER: typeStr = "TRANSFER"; break;
             case TransactionType::TRANSFER_RECEIVED: typeStr = "TRANSFER_RECEIVED"; break;
         }
-        
-        ss << "{\"transactionID\": \"" << txn.transactionID 
-           << "\", \"type\": \"" << typeStr 
-           << "\", \"amount\": " << txn.amount 
-           << ", \"timestamp\": \"" << txn.timestamp 
-           << "\", \"description\": \"" << txn.description << "\"}";
+
+        // A TRANSFER record is stored once, from the sender's side. From the
+        // recipient's own statement, the same record reads as money in, not out.
+        if (txn.type == TransactionType::TRANSFER && txn.toAccount == accountID) {
+            typeStr = "TRANSFER_RECEIVED";
+        }
+
+        ss << "{\"transactionID\": \"" << txn.transactionID
+           << "\", \"type\": \"" << typeStr
+           << "\", \"amount\": " << txn.amount
+           << ", \"balanceAfter\": " << txn.balanceAfter
+           << ", \"timestamp\": \"" << txn.timestamp
+           << "\", \"description\": \"" << jsonEscape(txn.description) << "\"}";
         
         if (i < transactions.size() - 1) ss << ",";
     }

@@ -9,40 +9,64 @@
 #include <iomanip>
 #include <chrono>
 
+namespace {
+
+std::string trimCopy(const std::string& value) {
+    std::size_t start = 0;
+    while (start < value.size() && std::isspace(static_cast<unsigned char>(value[start]))) ++start;
+    std::size_t end = value.size();
+    while (end > start && std::isspace(static_cast<unsigned char>(value[end - 1]))) --end;
+    return value.substr(start, end - start);
+}
+
+} // namespace
+
 namespace Banking {
 
 AccountManager::AccountManager(const std::string& filename) : dataFile(filename) {
     loadAccounts();
 }
 
-bool AccountManager::createAccount(const std::string& userName, const std::string& email,
-                                  const std::string& phoneNumber, const std::string& password,
+bool AccountManager::createAccount(const std::string& rawUserName, const std::string& rawEmail,
+                                  const std::string& rawPhoneNumber, const std::string& password,
                                   const std::string& accountType) {
-    
+
+    std::string userName = trimCopy(rawUserName);
+    std::string email = trimCopy(rawEmail);
+    std::string phoneNumber = trimCopy(rawPhoneNumber);
+
     // Validate input
     if (userName.empty() || password.empty()) {
         Logger::getInstance()->warning("Invalid input for account creation");
         return false;
     }
-    
+
     if (!Utils::isValidEmail(email)) {
         Logger::getInstance()->warning("Invalid email: " + email);
         return false;
     }
-    
+
     if (!Utils::isValidPhone(phoneNumber)) {
         Logger::getInstance()->warning("Invalid phone: " + phoneNumber);
         return false;
     }
-    
-    // Check if user already exists
+
+    // Check if username, email, or phone is already registered
     for (const auto& acc : accounts) {
         if (acc.userName == userName) {
             Logger::getInstance()->warning("User already exists: " + userName);
             return false;
         }
+        if (acc.email == email) {
+            Logger::getInstance()->warning("Email already registered: " + email);
+            return false;
+        }
+        if (acc.phoneNumber == phoneNumber) {
+            Logger::getInstance()->warning("Phone already registered: " + phoneNumber);
+            return false;
+        }
     }
-    
+
     // Create new account
     Account newAccount;
     newAccount.accountID = Utils::generateAccountID();
@@ -115,14 +139,22 @@ bool AccountManager::setBalance(const std::string& accountID, double newBalance)
 
 bool AccountManager::authenticateUser(const std::string& userName, const std::string& password) {
     // Thread-safe operation
-    
+
     for (auto& account : accounts) {
         if (account.userName == userName) {
             if (account.isLocked) {
-                Logger::getInstance()->warning("Account locked: " + userName);
-                return false;
+                // A locked account with no lockedUntil timestamp set (or one
+                // whose lock window has passed) should auto-unlock instead
+                // of staying locked forever. Previously this branch only
+                // checked the raw isLocked flag, and the branch below that
+                // sets it never populated lockedUntil either — so once
+                // locked, an account could never log in again.
+                if (isAccountLocked(account.accountID)) {
+                    Logger::getInstance()->warning("Account locked: " + userName);
+                    return false;
+                }
             }
-            
+
             if (Utils::verifyPassword(password, account.passwordHash)) {
                 account.failedLoginAttempts = 0;
                 Logger::getInstance()->info("User authenticated: " + userName);
@@ -130,8 +162,7 @@ bool AccountManager::authenticateUser(const std::string& userName, const std::st
             } else {
                 account.failedLoginAttempts++;
                 if (account.failedLoginAttempts >= 3) {
-                    account.isLocked = true;
-                    Logger::getInstance()->warning("Account locked due to failed attempts: " + userName);
+                    lockAccount(account.accountID);
                 }
                 Logger::getInstance()->warning("Failed login attempt: " + userName);
                 return false;

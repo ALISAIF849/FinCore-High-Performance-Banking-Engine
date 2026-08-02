@@ -13,15 +13,16 @@ TransactionManager::TransactionManager(const std::string& filename) : dataFile(f
     loadTransactions();
 }
 
-bool TransactionManager::deposit(const std::string& accountID, double amount, 
-                                const std::string& description) {
+bool TransactionManager::deposit(const std::string& accountID, double amount,
+                                const std::string& description,
+                                double balanceBefore, double balanceAfter) {
     // Thread-safe operation
-    
+
     if (amount <= 0) {
         Logger::getInstance()->error("Invalid deposit amount: " + std::to_string(amount));
         return false;
     }
-    
+
     Transaction txn;
     txn.transactionID = Utils::generateTransactionID();
     txn.fromAccount = "SYSTEM";
@@ -29,6 +30,8 @@ bool TransactionManager::deposit(const std::string& accountID, double amount,
     txn.type = TransactionType::DEPOSIT;
     txn.status = TransactionStatus::COMPLETED;
     txn.amount = amount;
+    txn.balanceBefore = balanceBefore;
+    txn.balanceAfter = balanceAfter;
     txn.timestamp = Utils::getCurrentTimestamp();
     txn.description = description.empty() ? "Deposit" : description;
     txn.remarks = "SUCCESS";
@@ -42,14 +45,15 @@ bool TransactionManager::deposit(const std::string& accountID, double amount,
 }
 
 bool TransactionManager::withdraw(const std::string& accountID, double amount,
-                                 const std::string& description) {
+                                 const std::string& description,
+                                 double balanceBefore, double balanceAfter) {
     // Thread-safe operation
-    
+
     if (amount <= 0) {
         Logger::getInstance()->error("Invalid withdrawal amount: " + std::to_string(amount));
         return false;
     }
-    
+
     Transaction txn;
     txn.transactionID = Utils::generateTransactionID();
     txn.fromAccount = accountID;
@@ -57,6 +61,8 @@ bool TransactionManager::withdraw(const std::string& accountID, double amount,
     txn.type = TransactionType::WITHDRAWAL;
     txn.status = TransactionStatus::COMPLETED;
     txn.amount = amount;
+    txn.balanceBefore = balanceBefore;
+    txn.balanceAfter = balanceAfter;
     txn.timestamp = Utils::getCurrentTimestamp();
     txn.description = description.empty() ? "Withdrawal" : description;
     txn.remarks = "SUCCESS";
@@ -70,19 +76,20 @@ bool TransactionManager::withdraw(const std::string& accountID, double amount,
 }
 
 bool TransactionManager::transfer(const std::string& fromAccount, const std::string& toAccount,
-                                 double amount, const std::string& description) {
+                                 double amount, const std::string& description,
+                                 double fromBalanceBefore, double fromBalanceAfter) {
     // Thread-safe operation
-    
+
     if (amount <= 0) {
         Logger::getInstance()->error("Invalid transfer amount: " + std::to_string(amount));
         return false;
     }
-    
+
     if (fromAccount == toAccount) {
         Logger::getInstance()->error("Cannot transfer to same account");
         return false;
     }
-    
+
     // Create transfer transaction
     Transaction txn;
     txn.transactionID = Utils::generateTransactionID();
@@ -91,6 +98,8 @@ bool TransactionManager::transfer(const std::string& fromAccount, const std::str
     txn.type = TransactionType::TRANSFER;
     txn.status = TransactionStatus::COMPLETED;
     txn.amount = amount;
+    txn.balanceBefore = fromBalanceBefore;
+    txn.balanceAfter = fromBalanceAfter;
     txn.timestamp = Utils::getCurrentTimestamp();
     txn.description = description.empty() ? "Transfer" : description;
     txn.remarks = "SUCCESS";
