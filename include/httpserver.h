@@ -3,15 +3,15 @@
 
 #include <string>
 #include "server.h"
-#include "winlock.h"
+#include "lock.h"
 
 namespace Banking {
 
-// HTTP/1.1 server (raw WinSock) that exposes BankingServer over JSON
-// endpoints and serves the static web/ frontend. Each accepted connection
-// is handled on its own worker thread (see run()); requestMutex serializes
-// access to the shared BankingServer instance, which has no internal
-// locking of its own.
+// HTTP/1.1 server (raw BSD/WinSock sockets — implementation picks the right
+// one per platform) that exposes BankingServer over JSON endpoints and
+// serves the static web/ frontend. Each accepted connection is handled on
+// its own worker thread (see run()); requestMutex serializes access to the
+// shared BankingServer instance, which has no internal locking of its own.
 class HttpServer {
 private:
     BankingServer bankingServer;
@@ -30,9 +30,9 @@ public:
     explicit HttpServer(int port = 8080, const std::string& webRoot = "web");
 
     // Handles one already-accepted connection end-to-end (parse, route,
-    // respond, close). Takes a SOCKET smuggled through void* so this header
-    // doesn't need to pull in <winsock2.h>. Public so the worker-thread
-    // trampoline in httpserver.cpp can call it.
+    // respond, close). Takes the platform socket handle smuggled through
+    // void* so this header doesn't need to pull in <winsock2.h>/<sys/socket.h>.
+    // Public so the worker-thread trampoline in httpserver.cpp can call it.
     void handleClient(void* clientSocket);
 
     // Blocks forever: accepts connections and spawns a worker thread per

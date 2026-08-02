@@ -1,0 +1,9 @@
+.git
+.dist
+build
+*.exe
+*.o
+*.obj
+logs/*.log
+database/*.dat
+docs

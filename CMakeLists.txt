@@ -28,20 +28,24 @@ else()
     target_link_libraries(fincore pthread)
 endif()
 
-# HTTP API server (serves the web/ glassmorphism frontend + JSON endpoints)
-# Uses WinSock directly, so it only builds on Windows.
-if(WIN32)
-    set(SERVER_SOURCES
-        src/server_main.cpp
-        src/httpserver.cpp
-        src/account.cpp
-        src/transaction.cpp
-        src/frauddetection.cpp
-        src/server.cpp
-    )
+# HTTP API server (serves the web/ net-banking frontend + JSON endpoints).
+# Builds on both Windows (WinSock) and Linux/macOS (BSD sockets + pthreads) —
+# see src/httpserver.cpp for the platform split.
+set(SERVER_SOURCES
+    src/server_main.cpp
+    src/httpserver.cpp
+    src/account.cpp
+    src/transaction.cpp
+    src/frauddetection.cpp
+    src/server.cpp
+)
 
-    add_executable(fincore_server ${SERVER_SOURCES})
+add_executable(fincore_server ${SERVER_SOURCES})
+
+if(WIN32)
     target_link_libraries(fincore_server ws2_32 winmm)
+else()
+    target_link_libraries(fincore_server pthread)
 endif()
 
 # Create build directories if they don't exist

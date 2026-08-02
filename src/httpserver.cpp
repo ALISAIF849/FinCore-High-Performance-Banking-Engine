@@ -1,21 +1,81 @@
 #include "../include/httpserver.h"
 #include "../include/logger.h"
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include <windows.h>
-#include <process.h>
 #include <algorithm>
 #include <cctype>
 #include <fstream>
 #include <sstream>
 #include <iostream>
 #include <map>
+#include <cstdint>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <process.h>
 #pragma comment(lib, "ws2_32.lib")
+#else
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <unistd.h>
+#include <pthread.h>
+#include <cstring>
+#endif
 
 namespace Banking {
 
 namespace {
+
+// ---------------- Platform socket shim ----------------
+// Only this block (plus thread spawning further down) differs between
+// Windows (WinSock) and POSIX (BSD sockets/pthreads, used for e.g. a Linux
+// container deployment). Everything else in this file — HTTP parsing,
+// routing, static file serving — is plain portable C++.
+#ifdef _WIN32
+using SocketHandle = SOCKET;
+constexpr SocketHandle kInvalidSocket = INVALID_SOCKET;
+
+bool platformInit() {
+    WSADATA wsaData;
+    return WSAStartup(MAKEWORD(2, 2), &wsaData) == 0;
+}
+void platformCleanup() { WSACleanup(); }
+void closeSocket(SocketHandle s) { closesocket(s); }
+
+void setRecvTimeout(SocketHandle s, int seconds) {
+    DWORD timeoutMs = static_cast<DWORD>(seconds) * 1000;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeoutMs), sizeof(timeoutMs));
+}
+
+std::string currentThreadIdString() {
+    return std::to_string(GetCurrentThreadId());
+}
+#else
+using SocketHandle = int;
+constexpr SocketHandle kInvalidSocket = -1;
+
+bool platformInit() { return true; }
+void platformCleanup() {}
+void closeSocket(SocketHandle s) { close(s); }
+
+void setRecvTimeout(SocketHandle s, int seconds) {
+    struct timeval tv;
+    tv.tv_sec = seconds;
+    tv.tv_usec = 0;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
+}
+
+std::string currentThreadIdString() {
+    return std::to_string(reinterpret_cast<uintptr_t>(reinterpret_cast<void*>(pthread_self())));
+}
+#endif
 
 std::string toLower(const std::string& value) {
     std::string result = value;
@@ -107,7 +167,7 @@ struct ParsedRequest {
     bool valid = false;
 };
 
-ParsedRequest parseRequest(SOCKET client) {
+ParsedRequest parseRequest(SocketHandle client) {
     ParsedRequest req;
     std::string raw;
     char buffer[8192];
@@ -177,15 +237,39 @@ std::string bearerToken(const std::map<std::string, std::string>& headers) {
 // Context handed to each worker thread; freed by the thread itself.
 struct ClientJob {
     HttpServer* server;
-    SOCKET client;
+    SocketHandle client;
 };
 
-unsigned __stdcall clientThreadEntry(void* param) {
-    ClientJob* job = static_cast<ClientJob*>(param);
-    job->server->handleClient(reinterpret_cast<void*>(job->client));
+void runClientJob(ClientJob* job) {
+    job->server->handleClient(reinterpret_cast<void*>(static_cast<intptr_t>(job->client)));
     delete job;
+}
+
+#ifdef _WIN32
+unsigned __stdcall clientThreadEntry(void* param) {
+    runClientJob(static_cast<ClientJob*>(param));
     return 0;
 }
+
+bool spawnWorkerThread(ClientJob* job) {
+    uintptr_t threadHandle = _beginthreadex(nullptr, 0, clientThreadEntry, job, 0, nullptr);
+    if (threadHandle == 0) return false;
+    CloseHandle(reinterpret_cast<HANDLE>(threadHandle));
+    return true;
+}
+#else
+void* clientThreadEntry(void* param) {
+    runClientJob(static_cast<ClientJob*>(param));
+    return nullptr;
+}
+
+bool spawnWorkerThread(ClientJob* job) {
+    pthread_t thread;
+    if (pthread_create(&thread, nullptr, clientThreadEntry, job) != 0) return false;
+    pthread_detach(thread);
+    return true;
+}
+#endif
 
 } // namespace
 
@@ -292,16 +376,15 @@ std::string HttpServer::handleRequest(const std::string& method, const std::stri
 }
 
 void HttpServer::run() {
-    WSADATA wsaData;
-    if (WSAStartup(MAKEWORD(2, 2), &wsaData) != 0) {
-        std::cerr << "WSAStartup failed\n";
+    if (!platformInit()) {
+        std::cerr << "Socket subsystem init failed\n";
         return;
     }
 
-    SOCKET listenSocket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (listenSocket == INVALID_SOCKET) {
+    SocketHandle listenSocket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (listenSocket == kInvalidSocket) {
         std::cerr << "Failed to create socket\n";
-        WSACleanup();
+        platformCleanup();
         return;
     }
 
@@ -311,63 +394,63 @@ void HttpServer::run() {
     sockaddr_in serverAddr{};
     serverAddr.sin_family = AF_INET;
     serverAddr.sin_addr.s_addr = INADDR_ANY;
-    serverAddr.sin_port = htons(static_cast<u_short>(port));
+    serverAddr.sin_port = htons(static_cast<uint16_t>(port));
 
-    if (bind(listenSocket, reinterpret_cast<sockaddr*>(&serverAddr), sizeof(serverAddr)) == SOCKET_ERROR) {
+    if (bind(listenSocket, reinterpret_cast<sockaddr*>(&serverAddr), sizeof(serverAddr)) < 0) {
         std::cerr << "Bind failed on port " << port << "\n";
-        closesocket(listenSocket);
-        WSACleanup();
+        closeSocket(listenSocket);
+        platformCleanup();
         return;
     }
 
-    if (listen(listenSocket, SOMAXCONN) == SOCKET_ERROR) {
+    if (listen(listenSocket, SOMAXCONN) < 0) {
         std::cerr << "Listen failed\n";
-        closesocket(listenSocket);
-        WSACleanup();
+        closeSocket(listenSocket);
+        platformCleanup();
         return;
     }
 
-    std::cout << "FINCORE HTTP server listening on http://localhost:" << port << "\n";
+    std::cout << "FINCORE HTTP server listening on http://0.0.0.0:" << port << "\n";
     std::cout << "Serving frontend from: " << webRoot << "\n";
     Logger::getInstance()->info("HTTP server started on port " + std::to_string(port));
 
     while (true) {
         sockaddr_in clientAddr{};
+#ifdef _WIN32
         int clientAddrLen = sizeof(clientAddr);
-        SOCKET client = accept(listenSocket, reinterpret_cast<sockaddr*>(&clientAddr), &clientAddrLen);
-        if (client == INVALID_SOCKET) continue;
+#else
+        socklen_t clientAddrLen = sizeof(clientAddr);
+#endif
+        SocketHandle client = accept(listenSocket, reinterpret_cast<sockaddr*>(&clientAddr), &clientAddrLen);
+        if (client == kInvalidSocket) continue;
 
         // Guard against a client that connects but never sends a full request
         // (e.g. a port probe) — without this, one stalled connection would
         // hang the worker thread handling it forever.
-        DWORD recvTimeoutMs = 5000;
-        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO,
-                 reinterpret_cast<const char*>(&recvTimeoutMs), sizeof(recvTimeoutMs));
+        setRecvTimeout(client, 5);
 
         // Hand the connection off to its own worker thread so slow or
         // concurrent clients don't block each other; run() immediately loops
         // back to accept() the next connection.
         ClientJob* job = new ClientJob{this, client};
-        uintptr_t threadHandle = _beginthreadex(nullptr, 0, clientThreadEntry, job, 0, nullptr);
-        if (threadHandle == 0) {
+        if (!spawnWorkerThread(job)) {
             Logger::getInstance()->error("Failed to spawn worker thread for a client connection");
             delete job;
-            closesocket(client);
+            closeSocket(client);
             continue;
         }
-        CloseHandle(reinterpret_cast<HANDLE>(threadHandle));
     }
 
-    closesocket(listenSocket);
-    WSACleanup();
+    closeSocket(listenSocket);
+    platformCleanup();
 }
 
 void HttpServer::handleClient(void* clientSocketPtr) {
-    SOCKET client = reinterpret_cast<SOCKET>(clientSocketPtr);
+    SocketHandle client = static_cast<SocketHandle>(reinterpret_cast<intptr_t>(clientSocketPtr));
 
     ParsedRequest req = parseRequest(client);
     if (!req.valid) {
-        closesocket(client);
+        closeSocket(client);
         return;
     }
 
@@ -379,7 +462,7 @@ void HttpServer::handleClient(void* clientSocketPtr) {
         status = 204;
         contentType = "text/plain";
     } else {
-        Logger::getInstance()->info("[thread " + std::to_string(GetCurrentThreadId()) + "] " +
+        Logger::getInstance()->info("[thread " + currentThreadIdString() + "] " +
                                    req.method + " " + req.path);
         LockGuard lock(requestMutex);
         responseBody = handleRequest(req.method, req.path, req.body, bearerToken(req.headers),
@@ -404,7 +487,7 @@ void HttpServer::handleClient(void* clientSocketPtr) {
 
     std::string responseStr = response.str();
     send(client, responseStr.c_str(), static_cast<int>(responseStr.size()), 0);
-    closesocket(client);
+    closeSocket(client);
 }
 
 } // namespace Banking

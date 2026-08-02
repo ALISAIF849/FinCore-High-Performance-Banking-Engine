@@ -178,13 +178,14 @@ g++ -std=c++17 -O2 -pthread \
 ./fincore
 ```
 
-## 🌐 Web Frontend (Glassmorphism UI)
+## 🌐 Web Frontend (Net Banking Dashboard)
 
-FINCORE ships with a glassmorphism web dashboard (`web/`) backed by a real HTTP
-API server (`src/server_main.cpp` + `src/httpserver.cpp`) that wraps the same
-`BankingServer` engine used by the CLI. No external web framework or Node.js
-required — it's a raw WinSock HTTP server on the backend and vanilla HTML/CSS/JS
-on the frontend.
+FINCORE ships with a net-banking-style web dashboard (`web/`) backed by a real
+HTTP API server (`src/server_main.cpp` + `src/httpserver.cpp`) that wraps the
+same `BankingServer` engine used by the CLI. No external web framework or
+Node.js required — it's a raw sockets HTTP server on the backend (WinSock on
+Windows, BSD sockets + pthreads on Linux/macOS — see the platform split in
+`src/httpserver.cpp`) and vanilla HTML/CSS/JS on the frontend.
 
 #### Build & run (Windows)
 ```bash
@@ -193,12 +194,22 @@ g++ -std=c++17 -O2 -I./include ^
     src/transaction.cpp src/frauddetection.cpp src/server.cpp ^
     -o fincore_server.exe -lws2_32 -lwinmm
 
-.\fincore_server.exe          REM defaults to port 8080
+.\fincore_server.exe          REM defaults to port 8080, or reads $PORT
 .\fincore_server.exe 3000     REM or pass a custom port
 ```
 
-Or via Make: `make server` (builds `.dist/fincore_server` and runs it).
-Or via CMake: the `fincore_server` target is built alongside `fincore` on Windows.
+#### Build & run (Linux/macOS)
+```bash
+g++ -std=c++17 -O2 -I./include \
+    src/server_main.cpp src/httpserver.cpp src/account.cpp \
+    src/transaction.cpp src/frauddetection.cpp src/server.cpp \
+    -pthread -o fincore_server
+
+./fincore_server
+```
+
+Or via Make: `make server` (builds `.dist/fincore_server` and runs it, on either platform).
+Or via CMake: the `fincore_server` target is built alongside `fincore` on all platforms.
 
 Then open **http://localhost:8080** in a browser. The server serves the
 frontend and the JSON API from the same origin, so create an account, log in,
@@ -208,6 +219,32 @@ the C++ backend — no mock data.
 Admin stats (`/api/admin/*`) are gated behind the token `ADMIN_TOKEN` (see
 `BankingServer::getAllAccounts` in `src/server.cpp`) — enter it on the Admin
 tab to unlock system-wide statistics.
+
+## ☁️ Deploying for Free (Render)
+
+A `Dockerfile` and `render.yaml` are included for a one-command deploy to
+[Render](https://render.com)'s free web service tier:
+
+1. Push this repo to GitHub (already done if you're reading this from there).
+2. On Render: **New → Blueprint**, point it at this repo — `render.yaml`
+   configures the service automatically (Docker runtime, free plan, health
+   check on `/api/health`). Or manually: **New → Web Service → Docker**,
+   pick this repo, leave the Dockerfile path as `./Dockerfile`.
+3. Render assigns a port via `$PORT` at runtime; `server_main.cpp` reads it
+   automatically, so no configuration is needed.
+
+**Important limitation:** Render's free web services use an ephemeral
+filesystem and spin down after ~15 minutes of inactivity. This app persists
+accounts/transactions to flat files (`database/*.dat`) on local disk — on
+Render's free tier, that data does **not** survive a redeploy or a cold
+start after spin-down. It's fine for demoing the app, but don't rely on it
+for anything you need to keep. Fixing this for real would mean swapping the
+file-based storage for a managed database (e.g. Render's free Postgres tier)
+or attaching a paid persistent disk.
+
+Vercel is **not** a fit here regardless of porting — it only runs serverless
+functions/static sites and can't host a process that keeps a socket open and
+listens continuously, which this server needs to do.
 
 ## 🎯 Usage Examples
 

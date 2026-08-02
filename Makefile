@@ -25,7 +25,8 @@ SOURCES = $(SRC_DIR)/main.cpp $(SRC_DIR)/account.cpp $(SRC_DIR)/transaction.cpp 
 OBJECTS = $(BUILD_DIR)/main.o $(BUILD_DIR)/account.o $(BUILD_DIR)/transaction.o \
           $(BUILD_DIR)/frauddetection.o $(BUILD_DIR)/server.o
 
-# HTTP server sources/objects (serves web/ frontend + JSON API, WinSock-based)
+# HTTP server sources/objects (serves web/ frontend + JSON API; WinSock on
+# Windows, BSD sockets + pthreads on Linux/macOS)
 SERVER_SOURCES = $(SRC_DIR)/server_main.cpp $(SRC_DIR)/httpserver.cpp $(SRC_DIR)/account.cpp \
                   $(SRC_DIR)/transaction.cpp $(SRC_DIR)/frauddetection.cpp $(SRC_DIR)/server.cpp
 SERVER_OBJECTS = $(BUILD_DIR)/server_main.o $(BUILD_DIR)/httpserver.o $(BUILD_DIR)/account.o \
@@ -87,7 +88,7 @@ $(BUILD_DIR)/server_main.o: $(SRC_DIR)/server_main.cpp include/httpserver.h
 	@echo "Compiling server_main.cpp..."
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/httpserver.o: $(SRC_DIR)/httpserver.cpp include/httpserver.h include/winlock.h include/server.h include/logger.h
+$(BUILD_DIR)/httpserver.o: $(SRC_DIR)/httpserver.cpp include/httpserver.h include/lock.h include/server.h include/logger.h
 	@echo "Compiling httpserver.cpp..."
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
